@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fetch UM fitness room / swimming pool usage and append to CSV files."""
 import csv
+import datetime
 import json
 import os
 import re
@@ -38,6 +39,43 @@ def append(path, header, row):
     return True
 
 
+def stats(path, days=30):
+    """Average head count per (weekday, hour) over the last `days` days of the CSV.
+
+    Times are Macau wall-clock as reported by the endpoint; weekday 0 is Monday.
+    """
+    with open(path, newline="") as f:
+        rows = list(csv.DictReader(f))
+    parsed = []
+    for r in rows:
+        try:
+            t = datetime.datetime.strptime(r["time"], "%Y-%m-%d %H:%M:%S")
+            parsed.append((t, int(r["users"]), int(r["cap"])))
+        except (KeyError, ValueError):
+            continue
+    if not parsed:
+        return None
+    last = max(t for t, _, _ in parsed)
+    since = last - datetime.timedelta(days=days)
+    recent = [p for p in parsed if p[0] > since]
+    sums = {}
+    for t, users, _ in recent:
+        key = (t.weekday(), t.hour)
+        total, n = sums.get(key, (0, 0))
+        sums[key] = (total + users, n + 1)
+    return {
+        "days": days,
+        "from": min(t for t, _, _ in recent).strftime("%Y-%m-%d %H:%M:%S"),
+        "to": last.strftime("%Y-%m-%d %H:%M:%S"),
+        "samples": len(recent),
+        "cap": max(cap for _, _, cap in recent),
+        "cells": [
+            {"wd": wd, "h": h, "avg": round(total / n, 1), "n": n}
+            for (wd, h), (total, n) in sorted(sums.items())
+        ],
+    }
+
+
 def main(out_dir):
     os.makedirs(out_dir, exist_ok=True)
     latest = {}
@@ -70,6 +108,13 @@ def main(out_dir):
     except Exception as e:
         print(f"swimming-pool failed: {e}", file=sys.stderr)
         failed = True
+
+    fitness_csv = os.path.join(out_dir, "fitness.csv")
+    if os.path.exists(fitness_csv):
+        summary = stats(fitness_csv)
+        if summary:
+            with open(os.path.join(out_dir, "stats30.json"), "w") as f:
+                json.dump(summary, f, separators=(",", ":"))
 
     if latest:
         with open(os.path.join(out_dir, "latest.json"), "w") as f:

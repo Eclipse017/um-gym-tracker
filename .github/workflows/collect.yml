@@ -1,25 +1,40 @@
 name: collect
 
+# One run samples every 5 minutes for about 5.5 hours, then starts the next run.
+# The schedule only restarts the chain if it has stopped.
 on:
   schedule:
-    # 06:00-23:59 Macau time (UTC+8)
-    - cron: "3-59/5 0-15,22-23 * * *"
+    - cron: "17 * * * *"
   workflow_dispatch:
+    inputs:
+      chained:
+        description: "Started by the previous run (skips the already-running check)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
-
-concurrency:
-  group: collect
-  cancel-in-progress: false
+  actions: write
 
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 350
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
+      - name: Stop if another run is already collecting
+        id: guard
+        if: ${{ !inputs.chained }}
+        run: |
+          others=$(gh run list -R "$GITHUB_REPOSITORY" -w collect.yml --json databaseId,status \
+            --jq "[.[] | select(.status != \"completed\" and .databaseId != $GITHUB_RUN_ID)] | length")
+          echo "other active runs: $others"
+          if [ "$others" != "0" ]; then echo "skip=1" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/checkout@v4
+        if: steps.guard.outputs.skip != '1'
       - name: Check out data branch
+        if: steps.guard.outputs.skip != '1'
         run: |
           if git ls-remote --exit-code origin data >/dev/null; then
             git fetch --depth 1 origin data
@@ -29,13 +44,25 @@ jobs:
             git -C data checkout --orphan data
             git -C data rm -rfq .
           fi
-      - name: Collect
-        run: python3 collect.py data
-      - name: Commit
+          git -C data config user.name "github-actions[bot]"
+          git -C data config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - name: Collect every 5 minutes
+        if: steps.guard.outputs.skip != '1'
         run: |
-          cd data
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git diff --cached --quiet || git commit -qm "data: $(date -u +%FT%TZ)"
-          git push origin HEAD:data
+          end=$(( $(date +%s) + 330 * 60 ))
+          while [ "$(date +%s)" -lt "$end" ]; do
+            # The fitness room opens 07:00-23:00 Macau time; sample 06:00-23:59.
+            hour=$(TZ=Asia/Macau date +%-H)
+            if [ "$hour" -ge 6 ]; then
+              python3 collect.py data || echo "collect failed"
+              git -C data add -A
+              if ! git -C data diff --cached --quiet; then
+                git -C data commit -qm "data: $(date -u +%FT%TZ)"
+                git -C data push -q origin HEAD:data || echo "push failed"
+              fi
+            fi
+            sleep $(( 300 - $(date +%s) % 300 ))
+          done
+      - name: Start the next run
+        if: steps.guard.outputs.skip != '1'
+        run: gh workflow run collect.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f chained=true
