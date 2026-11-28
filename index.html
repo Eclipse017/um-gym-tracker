@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>澳大健身房人數</title>
+<style>
+  :root { color-scheme: light dark; --fg:#1f2328; --mute:#667; --bg:#fff; --card:#f5f6f8; --line:#d8dbe0; --accent:#0a7d5a; }
+  @media (prefers-color-scheme: dark) { :root { --fg:#e6e8eb; --mute:#99a; --bg:#15171a; --card:#1e2126; --line:#30343b; --accent:#3ecf9a; } }
+  body { margin:0; font:15px/1.5 system-ui, "PingFang TC", "Microsoft JhengHei", sans-serif; color:var(--fg); background:var(--bg); }
+  main { max-width:860px; margin:0 auto; padding:20px 16px 48px; }
+  h1 { font-size:22px; margin:0 0 4px; } h2 { font-size:16px; margin:28px 0 10px; }
+  .mute { color:var(--mute); font-size:13px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-top:16px; }
+  .card { background:var(--card); border-radius:10px; padding:14px 16px; }
+  .card .v { font-size:30px; font-weight:700; } .card .v small { font-size:15px; font-weight:400; color:var(--mute); }
+  .bar { height:6px; background:var(--line); border-radius:3px; margin-top:8px; overflow:hidden; }
+  .bar i { display:block; height:100%; background:var(--accent); }
+  .warn { background:#b3261e; color:#fff; padding:8px 12px; border-radius:8px; margin-top:12px; display:none; }
+  table.heat { border-collapse:separate; border-spacing:2px; width:100%; table-layout:fixed; font-size:11px; }
+  table.heat th { font-weight:400; color:var(--mute); } table.heat th.d { width:34px; text-align:left; }
+  table.heat td { height:26px; text-align:center; border-radius:3px; color:#fff; }
+  table.heat td.na { background:var(--card); color:var(--mute); }
+  tr.today th.d { color:var(--fg); font-weight:700; }
+  svg { width:100%; height:180px; display:block; background:var(--card); border-radius:10px; }
+  ul { margin:0; padding-left:20px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>澳大健身房人數</h1>
+  <div class="mute" id="updated">載入中…</div>
+  <div class="warn" id="stale"></div>
+  <div class="cards" id="cards"></div>
+
+  <h2>今日走勢</h2>
+  <svg id="today" viewBox="0 0 800 180" preserveAspectRatio="none"></svg>
+
+  <h2>建議時段（今天剩餘時間，按歷史平均人數由少到多）</h2>
+  <div id="rec" class="mute">數據不足</div>
+
+  <h2>每週熱力圖（平均在場人數）</h2>
+  <table class="heat" id="heat"></table>
+  <p class="mute" id="note"></p>
+</main>
+<script>
+const OPEN = 7, CLOSE = 23, DAYS = ['日','一','二','三','四','五','六'];
+const gh = location.hostname.match(/^(.+)\.github\.io$/);
+const BASE = gh
+  ? `https://raw.githubusercontent.com/${gh[1]}/${location.pathname.split('/')[1]}/data/`
+  : 'data/';
+
+// Timestamps are Macau wall-clock time; parse as UTC so the viewer's timezone never shifts them.
+const parseTs = s => new Date(s.replace(' ', 'T') + 'Z');
+const macauNow = () => new Date(Date.now() + 8 * 3600e3);
+const dayKey = d => d.toISOString().slice(0, 10);
+
+async function load() {
+  const res = await fetch(BASE + 'fitness.csv?t=' + Date.now(), { cache: 'no-store' });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const lines = (await res.text()).trim().split('\n').slice(1);
+  return lines.map(l => {
+    const [time, users, cap, team, teamCap, waiting] = l.split(',');
+    return { t: parseTs(time), users: +users, cap: +cap, team: +team, teamCap: +teamCap, waiting: waiting === '' ? null : +waiting };
+  }).filter(r => !isNaN(r.t) && !isNaN(r.users));
+}
+
+function card(label, value, sub, pct) {
+  return `<div class="card"><div class="mute">${label}</div><div class="v">${value}<small>${sub || ''}</small></div>` +
+    (pct == null ? '' : `<div class="bar"><i style="width:${Math.min(100, pct)}%"></i></div>`) + `</div>`;
+}
+
+function renderNow(rows) {
+  const r = rows[rows.length - 1], now = macauNow();
+  const age = Math.round((now - r.t) / 60000);
+  document.getElementById('updated').textContent =
+    `最後更新：${r.t.toISOString().slice(0, 16).replace('T', ' ')}（澳門時間，${age} 分鐘前）`;
+  if (age > 30) {
+    const el = document.getElementById('stale');
+    el.style.display = 'block';
+    el.textContent = `數據已 ${age} 分鐘未更新，以下數字可能不是現況。`;
+  }
+  document.getElementById('cards').innerHTML =
+    card('在場人數', r.users, ` / ${r.cap}`, r.users / r.cap * 100) +
+    card('輪候人數', r.waiting ?? '—') +
+    card('校隊名額', r.team, ` / ${r.teamCap}`, r.team / r.teamCap * 100);
+}
+
+function renderToday(rows) {
+  const today = dayKey(macauNow());
+  const pts = rows.filter(r => dayKey(r.t) === today);
+  const cap = rows[rows.length - 1].cap || 30;
+  const W = 800, H = 180, L = 30, B = 22, T = 10;
+  const x = d => L + ((d.getUTCHours() + d.getUTCMinutes() / 60 - OPEN) / (CLOSE - OPEN)) * (W - L - 8);
+  const y = v => T + (1 - v / cap) * (H - T - B);
+  let s = '';
+  for (let h = OPEN; h <= CLOSE; h += 2) {
+    const px = L + (h - OPEN) / (CLOSE - OPEN) * (W - L - 8);
+    s += `<text x="${px}" y="${H - 6}" font-size="11" text-anchor="middle" fill="currentColor" opacity=".6">${h}</text>`;
+  }
+  for (const v of [0, cap / 2, cap]) {
+    s += `<line x1="${L}" x2="${W - 8}" y1="${y(v)}" y2="${y(v)}" stroke="currentColor" opacity=".15"/>` +
+         `<text x="${L - 5}" y="${y(v) + 4}" font-size="11" text-anchor="end" fill="currentColor" opacity=".6">${v}</text>`;
+  }
+  if (pts.length) {
+    const path = pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p.users).toFixed(1)}`).join('');
+    s += `<path d="${path}" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
+    const p = pts[pts.length - 1];
+    s += `<circle cx="${x(p.t)}" cy="${y(p.users)}" r="3.5" fill="var(--accent)"/>`;
+  } else {
+    s += `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" font-size="13" fill="currentColor" opacity=".6">今天還沒有數據</text>`;
+  }
+  document.getElementById('today').innerHTML = s;
+}
+
+function aggregate(rows) {
+  const sum = {}, days = new Set();
+  for (const r of rows) {
+    const h = r.t.getUTCHours();
+    if (h < OPEN || h >= CLOSE) continue;
+    const k = r.t.getUTCDay() + '-' + h;
+    (sum[k] ||= { s: 0, n: 0 }).s += r.users; sum[k].n++;
+    days.add(dayKey(r.t));
+  }
+  return { avg: k => sum[k] ? sum[k].s / sum[k].n : null, days: days.size };
+}
+
+function color(pct) { // green (empty) -> red (full)
+  return `hsl(${Math.round(140 - 140 * Math.min(1, pct))} 60% 40%)`;
+}
+
+function renderHeat(rows, agg) {
+  const cap = rows[rows.length - 1].cap || 30, wd = macauNow().getUTCDay();
+  let h = '<tr><th class="d"></th>';
+  for (let i = OPEN; i < CLOSE; i++) h += `<th>${i}</th>`;
+  h += '</tr>';
+  for (const d of [1, 2, 3, 4, 5, 6, 0]) {
+    h += `<tr class="${d === wd ? 'today' : ''}"><th class="d">週${DAYS[d]}</th>`;
+    for (let i = OPEN; i < CLOSE; i++) {
+      const a = agg.avg(d + '-' + i);
+      h += a == null ? '<td class="na">·</td>'
+        : `<td style="background:${color(a / cap)}" title="週${DAYS[d]} ${i}:00 平均 ${a.toFixed(1)} 人">${Math.round(a)}</td>`;
+    }
+    h += '</tr>';
+  }
+  document.getElementById('heat').innerHTML = h;
+  document.getElementById('note').textContent =
+    `基於 ${rows.length} 筆記錄、${agg.days} 天的數據。` + (agg.days < 14 ? '累積不足兩週，平均值僅供參考。' : '');
+}
+
+function renderRec(agg) {
+  const now = macauNow(), wd = now.getUTCDay(), list = [];
+  for (let i = Math.max(OPEN, now.getUTCHours()); i < CLOSE; i++) {
+    const a = agg.avg(wd + '-' + i);
+    if (a != null) list.push({ i, a });
+  }
+  if (!list.length) return;
+  list.sort((p, q) => p.a - q.a);
+  document.getElementById('rec').innerHTML = '<ul>' + list.slice(0, 3)
+    .map(p => `<li>${p.i}:00–${p.i + 1}:00，平均 ${p.a.toFixed(1)} 人</li>`).join('') + '</ul>';
+  document.getElementById('rec').className = '';
+}
+
+async function refresh() {
+  try {
+    const rows = await load();
+    if (!rows.length) throw new Error('沒有數據');
+    const agg = aggregate(rows);
+    renderNow(rows); renderToday(rows); renderHeat(rows, agg); renderRec(agg);
+  } catch (e) {
+    document.getElementById('updated').textContent = '載入數據失敗：' + e.message;
+  }
+}
+refresh();
+setInterval(refresh, 5 * 60 * 1000);
+</script>
+</body>
+</html>
