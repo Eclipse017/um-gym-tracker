@@ -12,3 +12,17 @@
 python3 collect.py data
 python3 -m http.server 8000
 ```
+
+## Windows 托盤小程序
+
+`tray/` 是一個 Windows 系統托盤程序：圖標顯示健身室在場人數（綠 / 橙 / 紅表示擁擠程度），
+懸停或右鍵可看輪候人數、校隊名額和更新時間，每 5 分鐘刷新一次。程序直接請求官方公開接口，不依賴本倉庫的數據分支。
+
+編譯（任意系統上，需要 Go）：
+
+```
+cd tray
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-H=windowsgui -s -w" -o um-gym-tray.exe .
+```
+
+雙擊 `um-gym-tray.exe` 運行。
