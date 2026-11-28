@@ -175,7 +175,7 @@ func statsLines(v view) (string, string) {
 	if quiet := s.quietHours(weekdayIndex(v.Now), 3); len(quiet) > 0 {
 		parts := make([]string, len(quiet))
 		for i, c := range quiet {
-			parts[i] = fmt.Sprintf("%d 時（%d 人）", c.Hour, int(math.Round(c.Avg)))
+			parts[i] = fmt.Sprintf("%d時 %d人", c.Hour, int(math.Round(c.Avg)))
 		}
 		line1 = "週" + weekdayZh[weekdayIndex(v.Now)] + "人較少：" + strings.Join(parts, "、")
 	}

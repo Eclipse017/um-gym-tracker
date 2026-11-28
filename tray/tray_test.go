@@ -150,7 +150,7 @@ func TestLayoutPopup(t *testing.T) {
 			continue
 		}
 		for _, want := range []string{"26 / 30", "輪候 0 人", "校隊 1 / 5", "更新 20:29",
-			"週六人較少：7 時（3 人）、8 時（9 人）、20 時（16 人）", "5000 筆記錄 · 11-01 至 11-28"} {
+			"週六人較少：7時 3人、8時 9人、20時 16人", "5000 筆記錄 · 11-01 至 11-28"} {
 			if _, ok := texts[want]; !ok {
 				t.Errorf("full: missing text %q", want)
 			}
