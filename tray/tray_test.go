@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"image/color"
 	"testing"
+	"time"
 )
 
 func TestParseUsage(t *testing.T) {
@@ -74,5 +75,12 @@ func TestItoa2(t *testing.T) {
 		if got := itoa2(n); got != want {
 			t.Errorf("itoa2(%d) = %q", n, got)
 		}
+	}
+}
+
+func TestMacauClock(t *testing.T) {
+	utc := time.Date(2026, 11, 28, 12, 32, 0, 0, time.UTC)
+	if got := macauClock(utc); got != "20:32" {
+		t.Fatalf("macauClock = %q", got)
 	}
 }

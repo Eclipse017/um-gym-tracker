@@ -43,8 +43,9 @@ func onReady() {
 		if err != nil {
 			// Keep the last numbers in the menu, but make the failure visible on the icon.
 			systray.SetIcon(errorIcon())
-			systray.SetTooltip("澳大健身房：更新失敗（" + time.Now().Format("15:04") + "）")
-			mTime.SetTitle("更新失敗：" + err.Error())
+			at := macauClock(time.Now())
+			systray.SetTooltip("澳大健身房：更新失敗（" + at + "）")
+			mTime.SetTitle("更新失敗：" + at)
 			return
 		}
 		systray.SetIcon(usageIcon(u))
