@@ -14,7 +14,10 @@ import (
 
 const refreshEvery = 5 * time.Minute
 
+const statsEvery = 30 * time.Minute
+
 func main() {
+	startPopup()
 	systray.Run(onReady, func() {})
 }
 
@@ -35,7 +38,22 @@ func onReady() {
 	systray.AddSeparator()
 	mQuit := systray.AddMenuItem("退出", "")
 
+	systray.SetOnTapped(togglePopup)
+
 	client := &http.Client{Timeout: 30 * time.Second}
+	updateStats := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		s, err := fetchStats(ctx, client)
+		current.Lock()
+		if err == nil {
+			current.Stats, current.StatsErr = s, false
+		} else if current.Stats == nil {
+			current.StatsErr = true
+		}
+		current.Unlock()
+		refreshPopup()
+	}
 	update := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -46,8 +64,16 @@ func onReady() {
 			at := macauClock(time.Now())
 			systray.SetTooltip("澳大健身房：更新失敗（" + at + "）")
 			mTime.SetTitle("更新失敗：" + at)
+			current.Lock()
+			current.FailAt = at
+			current.Unlock()
+			refreshPopup()
 			return
 		}
+		current.Lock()
+		current.Usage, current.HasUsage, current.FailAt = u, true, ""
+		current.Unlock()
+		refreshPopup()
 		systray.SetIcon(usageIcon(u))
 		systray.SetTooltip(u.tooltip())
 		mUsers.SetTitle(fmt.Sprintf("在場人數：%d / %d", u.Users, u.Cap))
@@ -65,6 +91,13 @@ func onReady() {
 	}
 
 	go func() {
+		for {
+			updateStats()
+			time.Sleep(statsEvery)
+		}
+	}()
+
+	go func() {
 		update()
 		ticker := time.NewTicker(refreshEvery)
 		defer ticker.Stop()
@@ -74,6 +107,7 @@ func onReady() {
 				update()
 			case <-mRefresh.ClickedCh:
 				update()
+				go updateStats()
 			case <-mOpen.ClickedCh:
 				openBrowser(pageURL)
 			case <-mQuit.ClickedCh:

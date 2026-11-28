@@ -109,5 +109,7 @@ func (u Usage) tooltip() string {
 
 // macauClock formats t as HH:MM in Macau time (UTC+8), matching the server's timestamps.
 func macauClock(t time.Time) string {
-	return t.In(time.FixedZone("CST", 8*3600)).Format("15:04")
+	return t.In(macau).Format("15:04")
 }
+
+var macau = time.FixedZone("CST", 8*3600)
