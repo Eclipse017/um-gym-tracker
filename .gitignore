@@ -1,3 +1,5 @@
 data/
+dist/
+artifacts/
 __pycache__/
 *.exe
